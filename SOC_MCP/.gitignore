@@ -1,0 +1,10 @@
+.env
+*.sqlite
+logs/
+__pycache__/
+.pytest_cache/
+*.pyc
+storage_snapshot.json
+llm_tool_run_output.json
+mcp_validation_output.json
+smoketest_output.json

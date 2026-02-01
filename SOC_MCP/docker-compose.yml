@@ -1,0 +1,144 @@
+version: '3.8'
+
+services:
+  # ==========================================================================
+  # SOC MCP Server
+  # ==========================================================================
+  soc-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: soc-mcp-server
+    restart: unless-stopped
+    ports:
+      - "8000:8000"   # MCP HTTP transport
+    environment:
+      # Database
+      - DATABASE_URL=postgresql+asyncpg://socmcp:socmcp_password@postgres:5432/soc_db
+      # Redis
+      - REDIS_URL=redis://redis:6379/0
+      - ALLOW_REDIS_UNAVAILABLE=false
+      # Security (override in production!)
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production-min-32-chars}
+      - APPROVAL_TOKEN_SECRET=${APPROVAL_TOKEN_SECRET:-change-me-approval-secret-32-chars}
+      # Server
+      - LOG_LEVEL=INFO
+      - ENVIRONMENT=production
+      - ENABLE_METRICS=true
+      # Mock data
+      - GENERATE_MOCK_DATA=true
+      - GENERATE_MOCK_DATA_ASYNC=true
+      - MOCK_EVENTS_COUNT=50000
+      - MOCK_ATTACK_SCENARIOS=3
+      # Multi-tenancy
+      - ENABLE_MULTI_TENANT=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - soc-network
+    volumes:
+      - soc-logs:/app/logs
+
+  # ==========================================================================
+  # HTTP API (Health/Metrics)
+  # ==========================================================================
+  soc-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: soc-api
+    restart: unless-stopped
+    command: ["python", "src/api.py"]
+    ports:
+      - "9090:9090"   # Health/Metrics API
+    environment:
+      # Database
+      - DATABASE_URL=postgresql+asyncpg://socmcp:socmcp_password@postgres:5432/soc_db
+      # Redis
+      - REDIS_URL=redis://redis:6379/0
+      - ALLOW_REDIS_UNAVAILABLE=false
+      # Security (override in production!)
+      - SECRET_KEY=${SECRET_KEY:-change-me-in-production-min-32-chars}
+      - APPROVAL_TOKEN_SECRET=${APPROVAL_TOKEN_SECRET:-change-me-approval-secret-32-chars}
+      # Server
+      - LOG_LEVEL=INFO
+      - ENVIRONMENT=production
+      - ENABLE_METRICS=true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      soc-mcp:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:9090/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    networks:
+      - soc-network
+
+  # ==========================================================================
+  # PostgreSQL Database
+  # ==========================================================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: soc-postgres
+    restart: unless-stopped
+    environment:
+      - POSTGRES_USER=socmcp
+      - POSTGRES_PASSWORD=socmcp_password
+      - POSTGRES_DB=soc_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U socmcp -d soc_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - soc-network
+
+  # ==========================================================================
+  # Redis Cache
+  # ==========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: soc-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - soc-network
+
+# ==========================================================================
+# Networks
+# ==========================================================================
+networks:
+  soc-network:
+    driver: bridge
+
+# ==========================================================================
+# Volumes
+# ==========================================================================
+volumes:
+  postgres-data:
+  redis-data:
+  soc-logs:
